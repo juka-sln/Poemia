@@ -57,13 +57,55 @@ jobs:
       - name: Build de l'image
         run: docker build -t poemia:ci .
 
-      # Render assigne le port via $PORT et plafonne la RAM a 512 Mi sur le
-      # tier gratuit : on reproduit les deux ici, sinon la CI validerait un
-      # environnement plus permissif que la production.
-      - name: Demarrage dans les conditions de Render
+      # Premiere passe sans contrainte serree : on mesure ce que l'application
+      # consomme reellement, pour savoir de combien on depasse les 512 Mi.
+      - name: Mesure de l'empreinte memoire reelle
+        run: |
+          docker volume create hfcache > /dev/null
+          docker run -d --name poemia-diag --memory=2g \
+            -v hfcache:/root/.cache/huggingface \
+            -e PORT=10001 -p 10001:10001 poemia:ci
+          ok=0
+          for i in $(seq 1 72); do
+            if curl -sf --max-time 5 http://localhost:10001/health > /dev/null; then ok=1; break; fi
+            if [ "$(docker inspect -f '{{.State.Running}}' poemia-diag)" != "true" ]; then break; fi
+            sleep 5
+          done
+          if [ "$ok" != "1" ]; then
+            echo "::error::L'application ne demarre meme pas avec 2 Gi."
+            docker logs poemia-diag
+            exit 1
+          fi
+          curl -sf --max-time 120 -X POST http://localhost:10001/generate \
+            -H 'Content-Type: application/json' \
+            -d '{"prompt":"La mer au petit matin","max_new_tokens":16}' | tee reponse.json
+          echo
+          pic=$(docker exec poemia-diag sh -c 'cat /sys/fs/cgroup/memory.peak 2>/dev/null || cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null || echo 0')
+          mib=$(( pic / 1048576 ))
+          echo "PIC_MEMOIRE_MIB=$mib" >> "$GITHUB_ENV"
+          {
+            echo "### Empreinte memoire"
+            echo ""
+            echo "| Mesure | Valeur |"
+            echo "|---|---|"
+            echo "| Pic observe | **${mib} Mi** |"
+            echo "| Budget Render (tier gratuit) | 512 Mi |"
+            if [ "$mib" -gt 512 ]; then
+              echo "| Verdict | depassement de $(( mib - 512 )) Mi |"
+            else
+              echo "| Verdict | tient dans le budget |"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Pic memoire : ${mib} Mi (budget Render : 512 Mi)"
+          docker rm -f poemia-diag > /dev/null
+
+      # Seconde passe dans les conditions exactes de Render : 512 Mi et un
+      # port assigne par variable d'environnement.
+      - name: Demarrage sous contrainte Render (512 Mi + PORT dynamique)
         run: |
           docker run -d --name poemia \
             --memory=512m --memory-swap=512m \
+            -v hfcache:/root/.cache/huggingface \
             -e PORT=10000 -p 10000:10000 \
             poemia:ci
 
@@ -75,8 +117,12 @@ jobs:
               exit 0
             fi
             if [ "$(docker inspect -f '{{.State.Running}}' poemia)" != "true" ]; then
-              echo "::error::Le conteneur s'est arrete (OOM probable a 512 Mi)."
-              echo "OOMKilled=$(docker inspect -f '{{.State.OOMKilled}}' poemia)"
+              tue=$(docker inspect -f '{{.State.OOMKilled}}' poemia)
+              if [ "$tue" = "true" ]; then
+                echo "::error::OOM a 512 Mi. Pic mesure sans contrainte : ${PIC_MEMOIRE_MIB} Mi."
+              else
+                echo "::error::Le conteneur s'est arrete sans OOM (code $(docker inspect -f '{{.State.ExitCode}}' poemia))."
+              fi
               docker logs poemia
               exit 1
             fi
@@ -86,18 +132,12 @@ jobs:
           docker logs poemia
           exit 1
 
-      - name: Test de generation
+      - name: Test de generation sous contrainte
         run: |
           curl -sf --max-time 120 -X POST http://localhost:10000/generate \
             -H 'Content-Type: application/json' \
             -d '{"prompt":"La mer au petit matin","max_new_tokens":16}' \
-            | tee reponse.json
-          echo
-          grep -q generated_text reponse.json
-
-      - name: Empreinte memoire reelle
-        if: always()
-        run: docker stats --no-stream poemia || true
+            | tee /dev/stderr | grep -q generated_text
 
       - name: Logs du conteneur
         if: always()

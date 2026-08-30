@@ -5,6 +5,10 @@ from pydantic import BaseModel
 from transformers import pipeline
 import torch
 
+# Un seul thread de calcul : sur le tier gratuit Render la RAM est la
+# ressource critique, pas le CPU, et chaque thread torch coute de la memoire.
+torch.set_num_threads(1)
+
 app = FastAPI()
 
 # Permet a une page hebergee ailleurs (interface de test) d'appeler /generate.
