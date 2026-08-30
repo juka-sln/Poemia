@@ -79,7 +79,7 @@ jobs:
           fi
           curl -sf --max-time 120 -X POST http://localhost:10001/generate \
             -H 'Content-Type: application/json' \
-            -d '{"prompt":"La mer au petit matin","max_new_tokens":16}' | tee reponse.json
+            -d '{"prompt":"La mer au petit matin","max_new_tokens":70}' | tee reponse.json
           echo
           pic=$(docker exec poemia-diag sh -c 'cat /sys/fs/cgroup/memory.peak 2>/dev/null || cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null || echo 0')
           anon=$(docker exec poemia-diag sh -c "awk '/^anon /{print \$2}' /sys/fs/cgroup/memory.stat 2>/dev/null || echo 0")
@@ -141,7 +141,7 @@ jobs:
           set -o pipefail
           curl -sf --max-time 120 -X POST http://localhost:10000/generate \
             -H 'Content-Type: application/json' \
-            -d '{"prompt":"La mer au petit matin","max_new_tokens":16}' \
+            -d '{"prompt":"La mer au petit matin","max_new_tokens":70}' \
             | tee /dev/stderr | grep -q generated_text
 
       - name: Logs du conteneur

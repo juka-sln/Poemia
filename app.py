@@ -35,11 +35,16 @@ generator.model.eval()
 # Le chargement alloue et libere beaucoup de blocs temporaires que glibc garde
 # dans ses arenes au lieu de les rendre a l'OS. Sur un conteneur plafonne, ces
 # quelques dizaines de Mo font la difference entre demarrer et se faire tuer.
-gc.collect()
-try:
-    ctypes.CDLL("libc.so.6").malloc_trim(0)
-except (OSError, AttributeError):
-    pass
+def _rendre_memoire():
+    """Rend a l'OS les blocs que glibc garde en reserve dans ses arenes."""
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
+
+
+_rendre_memoire()
 
 class PromptRequest(BaseModel):
     prompt: str
@@ -60,7 +65,11 @@ def generate(req: PromptRequest):
             no_repeat_ngram_size=3,
             num_return_sequences=1,
         )
-    return {"generated_text": result[0]["generated_text"]}
+    texte = result[0]["generated_text"]
+    # Le cache KV de la generation est libere ici plutot qu'a la prochaine
+    # requete : sur un conteneur plafonne le pic cumule est ce qui tue.
+    _rendre_memoire()
+    return {"generated_text": texte}
 
 @app.get("/health")
 def health():

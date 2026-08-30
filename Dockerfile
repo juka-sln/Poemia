@@ -5,7 +5,9 @@ WORKDIR /app
 # Limite le nombre d'arenes glibc et de threads BLAS/OpenMP. Chaque thread
 # reserve son propre pool memoire : sur un conteneur a 512 Mi, ces trois
 # variables font economiser plusieurs dizaines de Mo de RSS.
-ENV MALLOC_ARENA_MAX=2 \
+ENV MALLOC_ARENA_MAX=1 \
+    MALLOC_TRIM_THRESHOLD_=0 \
+    MALLOC_MMAP_THRESHOLD_=131072 \
     OMP_NUM_THREADS=1 \
     MKL_NUM_THREADS=1 \
     TOKENIZERS_PARALLELISM=false \
