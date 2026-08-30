@@ -5,11 +5,12 @@ from pydantic import BaseModel
 from transformers import pipeline
 import ctypes
 import gc
+import os
 import torch
 
-# Un seul thread de calcul : sur le tier gratuit Render la RAM est la
-# ressource critique, pas le CPU, et chaque thread torch coute de la memoire.
-torch.set_num_threads(1)
+# Le tier CPU Basic de HF Spaces offre 2 vCPU. La RAM n'etant plus la
+# ressource critique, on utilise les deux coeurs pour reduire la latence.
+torch.set_num_threads(int(os.environ.get("TORCH_THREADS", "2")))
 
 app = FastAPI()
 
@@ -65,11 +66,7 @@ def generate(req: PromptRequest):
             no_repeat_ngram_size=3,
             num_return_sequences=1,
         )
-    texte = result[0]["generated_text"]
-    # Le cache KV de la generation est libere ici plutot qu'a la prochaine
-    # requete : sur un conteneur plafonne le pic cumule est ce qui tue.
-    _rendre_memoire()
-    return {"generated_text": texte}
+    return {"generated_text": result[0]["generated_text"]}
 
 @app.get("/health")
 def health():

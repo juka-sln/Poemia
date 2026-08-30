@@ -51,7 +51,7 @@ jobs:
         run: python scripts/empreinte.py
 
   image:
-    name: Image Docker (contrainte 512 Mi + PORT dynamique)
+    name: Image Docker (port dynamique + generation)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -60,59 +60,11 @@ jobs:
       - name: Build de l'image
         run: docker build -t poemia:ci .
 
-      # Premiere passe sans contrainte serree : on mesure ce que l'application
-      # consomme reellement, pour savoir de combien on depasse les 512 Mi.
-      - name: Mesure de l'empreinte memoire reelle
-        run: |
-          set -o pipefail
-          docker volume create hfcache > /dev/null
-          docker run -d --name poemia-diag --memory=2g \
-            -v hfcache:/root/.cache/huggingface \
-            -e PORT=10001 -p 10001:10001 poemia:ci
-          ok=0
-          for i in $(seq 1 72); do
-            if curl -sf --max-time 5 http://localhost:10001/health > /dev/null; then ok=1; break; fi
-            if [ "$(docker inspect -f '{{.State.Running}}' poemia-diag)" != "true" ]; then break; fi
-            sleep 5
-          done
-          if [ "$ok" != "1" ]; then
-            echo "::error::L'application ne demarre meme pas avec 2 Gi."
-            docker logs poemia-diag
-            exit 1
-          fi
-          curl -sf --max-time 120 -X POST http://localhost:10001/generate \
-            -H 'Content-Type: application/json' \
-            -d '{"prompt":"La mer au petit matin","max_new_tokens":70}' | tee reponse.json
-          echo
-          pic=$(docker exec poemia-diag sh -c 'cat /sys/fs/cgroup/memory.peak 2>/dev/null || cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null || echo 0')
-          anon=$(docker exec poemia-diag sh -c "awk '/^anon /{print \$2}' /sys/fs/cgroup/memory.stat 2>/dev/null || echo 0")
-          mib=$(( pic / 1048576 ))
-          anon_mib=$(( anon / 1048576 ))
-          echo "PIC_MEMOIRE_MIB=$mib" >> "$GITHUB_ENV"
-          {
-            echo "### Empreinte memoire"
-            echo ""
-            echo "| Mesure | Valeur |"
-            echo "|---|---|"
-            echo "| Pic observe (avec page cache) | **${mib} Mi** |"
-            echo "| Memoire anonyme (plancher incompressible) | **${anon_mib} Mi** |"
-            echo "| Budget Render (tier gratuit) | 512 Mi |"
-            if [ "$mib" -gt 512 ]; then
-              echo "| Verdict | depassement de $(( mib - 512 )) Mi |"
-            else
-              echo "| Verdict | tient dans le budget |"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-          echo "Pic memoire : ${mib} Mi | anonyme : ${anon_mib} Mi | budget Render : 512 Mi"
-          docker rm -f poemia-diag > /dev/null
-
-      # Seconde passe dans les conditions exactes de Render : 512 Mi et un
-      # port assigne par variable d'environnement.
-      - name: Demarrage sous contrainte Render (512 Mi + PORT dynamique)
+      # Le port n'est pas fixe dans le CMD : on verifie que la forme shell
+      # interpole bien la variable, comme le fera HF Spaces avec app_port.
+      - name: Demarrage sur un port dynamique
         run: |
           docker run -d --name poemia \
-            --memory=512m --memory-swap=512m \
-            -v hfcache:/root/.cache/huggingface \
             -e PORT=10000 -p 10000:10000 \
             poemia:ci
 
@@ -124,12 +76,7 @@ jobs:
               exit 0
             fi
             if [ "$(docker inspect -f '{{.State.Running}}' poemia)" != "true" ]; then
-              tue=$(docker inspect -f '{{.State.OOMKilled}}' poemia)
-              if [ "$tue" = "true" ]; then
-                echo "::error::OOM a 512 Mi. Pic mesure sans contrainte : ${PIC_MEMOIRE_MIB} Mi."
-              else
-                echo "::error::Le conteneur s'est arrete sans OOM (code $(docker inspect -f '{{.State.ExitCode}}' poemia))."
-              fi
+              echo "::error::Le conteneur s'est arrete (code $(docker inspect -f '{{.State.ExitCode}}' poemia))."
               docker logs poemia
               exit 1
             fi
@@ -139,10 +86,10 @@ jobs:
           docker logs poemia
           exit 1
 
-      - name: Test de generation sous contrainte
+      - name: Test de generation
         run: |
           set -o pipefail
-          curl -sf --max-time 120 -X POST http://localhost:10000/generate \
+          curl -sf --max-time 180 -X POST http://localhost:10000/generate \
             -H 'Content-Type: application/json' \
             -d '{"prompt":"La mer au petit matin","max_new_tokens":70}' \
             | tee /dev/stderr | grep -q generated_text
@@ -152,43 +99,55 @@ jobs:
         run: docker logs poemia || true
 
   deploy:
-    name: Deploiement Render
+    name: Deploiement Hugging Face Space
     needs: [tests, image]
     if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 25
-    environment:
-      name: production
-      url: https://poemia.onrender.com
     steps:
-      - name: Declenchement du deploiement
-        id: hook
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Pousser vers le Space
+        id: push
         env:
-          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+          HF_SPACE: ${{ vars.HF_SPACE || 'juka-sln/Poemia' }}
         run: |
-          if [ -z "$HOOK" ]; then
-            echo "::warning::Secret RENDER_DEPLOY_HOOK_URL absent : le deploiement reste pilote par l'auto-deploy Render et n'est donc pas verrouille par la CI. Voir le README."
-            echo "declenche=false" >> "$GITHUB_OUTPUT"
+          if [ -z "$HF_TOKEN" ]; then
+            echo "::warning::Secret HF_TOKEN absent : deploiement ignore. Voir le README."
+            echo "pousse=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          curl -sf -X POST "$HOOK"
-          echo
-          echo "Deploiement declenche."
-          echo "declenche=true" >> "$GITHUB_OUTPUT"
+          git config user.email "ci@github"
+          git config user.name "GitHub Actions"
+          # Le token passe par un en-tete et non par l'URL, pour qu'il
+          # n'apparaisse jamais dans un message d'erreur de git.
+          entete=$(printf 'user:%s' "$HF_TOKEN" | base64 -w0)
+          git -c http.extraheader="Authorization: Basic ${entete}" \
+              push --force "https://huggingface.co/spaces/${HF_SPACE}" HEAD:main
+          echo "pousse=true" >> "$GITHUB_OUTPUT"
+          echo "Pousse vers https://huggingface.co/spaces/${HF_SPACE}"
 
-      - name: Verification du service en ligne
-        if: steps.hook.outputs.declenche == 'true'
+      - name: Attente du build du Space
+        if: steps.push.outputs.pousse == 'true'
+        env:
+          HF_SPACE: ${{ vars.HF_SPACE || 'juka-sln/Poemia' }}
         run: |
-          sleep 60
           for i in $(seq 1 60); do
-            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
-                   https://poemia.onrender.com/health || true)
-            echo "tentative ${i}/60 -> HTTP ${code}"
-            if [ "$code" = "200" ]; then
-              echo "Deploiement confirme : https://poemia.onrender.com"
-              exit 0
-            fi
+            etat=$(curl -s --max-time 20 "https://huggingface.co/api/spaces/${HF_SPACE}" \
+                   | python3 -c "import json,sys; print(json.load(sys.stdin).get('runtime',{}).get('stage','INCONNU'))" 2>/dev/null || echo INCONNU)
+            echo "tentative ${i}/60 -> ${etat}"
+            case "$etat" in
+              RUNNING)
+                echo "Space en ligne : https://huggingface.co/spaces/${HF_SPACE}"
+                exit 0 ;;
+              BUILD_ERROR|RUNTIME_ERROR|CONFIG_ERROR)
+                echo "::error::Le Space est en erreur (${etat})."
+                exit 1 ;;
+            esac
             sleep 20
           done
-          echo "::error::Le service n'a pas repondu 200 dans le delai imparti."
+          echo "::error::Le Space n'a pas atteint l'etat RUNNING dans le delai imparti."
           exit 1
