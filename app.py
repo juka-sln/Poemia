@@ -3,6 +3,8 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
 from pydantic import BaseModel
 from transformers import pipeline
+import ctypes
+import gc
 import torch
 
 # Un seul thread de calcul : sur le tier gratuit Render la RAM est la
@@ -28,6 +30,16 @@ generator = pipeline(
     # "The following `model_kwargs` are not used by the model".
     model_kwargs={"low_cpu_mem_usage": True},
 )
+generator.model.eval()
+
+# Le chargement alloue et libere beaucoup de blocs temporaires que glibc garde
+# dans ses arenes au lieu de les rendre a l'OS. Sur un conteneur plafonne, ces
+# quelques dizaines de Mo font la difference entre demarrer et se faire tuer.
+gc.collect()
+try:
+    ctypes.CDLL("libc.so.6").malloc_trim(0)
+except (OSError, AttributeError):
+    pass
 
 class PromptRequest(BaseModel):
     prompt: str
@@ -35,17 +47,19 @@ class PromptRequest(BaseModel):
 
 @app.post("/generate")
 def generate(req: PromptRequest):
-    result = generator(
-        req.prompt,
-        max_new_tokens=req.max_new_tokens,
-        do_sample=True,
-        temperature=0.75,
-        top_p=0.9,
-        top_k=50,
-        repetition_penalty=1.4,
-        no_repeat_ngram_size=3,
-        num_return_sequences=1,
-    )
+    # inference_mode evite toute comptabilite autograd et les buffers associes.
+    with torch.inference_mode():
+        result = generator(
+            req.prompt,
+            max_new_tokens=req.max_new_tokens,
+            do_sample=True,
+            temperature=0.75,
+            top_p=0.9,
+            top_k=50,
+            repetition_penalty=1.4,
+            no_repeat_ngram_size=3,
+            num_return_sequences=1,
+        )
     return {"generated_text": result[0]["generated_text"]}
 
 @app.get("/health")

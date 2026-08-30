@@ -38,27 +38,34 @@ variable `$PORT`. Trois choix en decoulent, a ne pas defaire :
 
 ## Empreinte memoire mesuree
 
-Mesure faite en CI (conteneur sans contrainte, cgroup `memory.peak`) :
+Mesure faite en CI sur un conteneur sans contrainte, apres un appel a
+`/generate` :
 
-| | |
+| Mesure | Valeur |
 |---|---|
-| Pic observe | **1072 Mi** |
+| Pic cgroup `memory.peak` | 1055 Mi |
+| **Memoire anonyme** (`memory.stat`) | **544 Mi** |
 | Budget Render tier gratuit | 512 Mi |
 
-L'application **ne tient pas** dans le tier gratuit, et l'ecart n'est pas
-marginal : c'est plus du double. GPT-2 small pese ~248 Mo en bfloat16, mais
-l'empreinte propre de PyTorch (import, allocateur, buffers d'inference)
-domine largement.
+Le pic cgroup inclut le page cache -- les fichiers du modele lus depuis le
+disque -- qui est reclaimable et ne represente donc pas un besoin reel. La
+metrique qui compte est la **memoire anonyme : 544 Mi**, soit seulement
+32 Mi au-dessus du budget.
 
-Les reglages `MALLOC_ARENA_MAX`, `OMP_NUM_THREADS` et `torch.set_num_threads`
-grattent des dizaines de Mo, pas des centaines. Pistes reelles :
+L'ecart est faible, d'ou les optimisations en place : `bfloat16`,
+`low_cpu_mem_usage`, `MALLOC_ARENA_MAX=2`, mono-thread BLAS/OpenMP,
+`uvicorn` sans les extras `[standard]`, `torch.inference_mode()` a
+l'inference, et un `malloc_trim(0)` apres chargement pour rendre a l'OS les
+blocs temporaires que glibc conserve dans ses arenes.
 
-- **Hugging Face Spaces** (tier gratuit nettement plus genereux en RAM) : le
+Si malgre cela le job `image` reste rouge, les pistes sont :
+
+- **Hugging Face Spaces** : tier gratuit nettement plus genereux en RAM, le
   modele y est deja heberge et ce code Docker y tourne tel quel.
 - **ONNX Runtime + quantification int8** : poids ~125 Mo et runtime bien plus
   leger que PyTorch. Demande de reecrire le chargement et d'exporter le modele.
-- **Plan Render payant** : verifier la RAM du plan vise, il faut viser au
-  moins 2 Gi ; un plan a 512 Mi ne changerait rien.
+- **Plan Render payant** : verifier la RAM du plan vise, un plan a 512 Mi ne
+  changerait rien.
 
 ## CI/CD
 
