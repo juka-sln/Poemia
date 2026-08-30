@@ -1,10 +1,16 @@
 from fastapi import FastAPI
 from pydantic import BaseModel
 from transformers import pipeline
+import torch
 
 app = FastAPI()
 
-generator = pipeline("text-generation", model="LeVraiRon/POMY")
+generator = pipeline(
+    "text-generation",
+    model="LeVraiRon/POMY",
+    torch_dtype=torch.float16,   # ~moitié moins de RAM qu'en float32
+    low_cpu_mem_usage=True,      # réduit le pic mémoire pendant le chargement
+)
 
 class PromptRequest(BaseModel):
     prompt: str
