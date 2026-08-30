@@ -1,0 +1,146 @@
+name: CI/CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: ci-cd-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  tests:
+    name: Tests API + chargement du modele
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.10"
+          cache: pip
+
+      - name: Cache du modele Hugging Face
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/huggingface
+          key: hf-LeVraiRon-POMY-v1
+
+      - name: Installation des dependances
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Garde-fou -- aucun paquet CUDA ne doit etre installe
+        run: |
+          if pip list --format=freeze | grep -i '^nvidia-'; then
+            echo "::error::Des paquets nvidia-* sont installes : torch n'est pas en version CPU."
+            exit 1
+          fi
+          python -c "import torch; print('torch', torch.__version__)"
+          echo "OK : aucune dependance CUDA."
+
+      - name: Tests
+        run: pytest -v tests/
+
+  image:
+    name: Image Docker (contrainte 512 Mi + PORT dynamique)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build de l'image
+        run: docker build -t poemia:ci .
+
+      # Render assigne le port via $PORT et plafonne la RAM a 512 Mi sur le
+      # tier gratuit : on reproduit les deux ici, sinon la CI validerait un
+      # environnement plus permissif que la production.
+      - name: Demarrage dans les conditions de Render
+        run: |
+          docker run -d --name poemia \
+            --memory=512m --memory-swap=512m \
+            -e PORT=10000 -p 10000:10000 \
+            poemia:ci
+
+      - name: Attente de l'ouverture du port
+        run: |
+          for i in $(seq 1 72); do
+            if curl -sf --max-time 5 http://localhost:10000/health > /dev/null; then
+              echo "Service en ligne apres ${i} tentatives."
+              exit 0
+            fi
+            if [ "$(docker inspect -f '{{.State.Running}}' poemia)" != "true" ]; then
+              echo "::error::Le conteneur s'est arrete (OOM probable a 512 Mi)."
+              echo "OOMKilled=$(docker inspect -f '{{.State.OOMKilled}}' poemia)"
+              docker logs poemia
+              exit 1
+            fi
+            sleep 5
+          done
+          echo "::error::Aucun port ouvert apres 6 minutes."
+          docker logs poemia
+          exit 1
+
+      - name: Test de generation
+        run: |
+          curl -sf --max-time 120 -X POST http://localhost:10000/generate \
+            -H 'Content-Type: application/json' \
+            -d '{"prompt":"La mer au petit matin","max_new_tokens":16}' \
+            | tee reponse.json
+          echo
+          grep -q generated_text reponse.json
+
+      - name: Empreinte memoire reelle
+        if: always()
+        run: docker stats --no-stream poemia || true
+
+      - name: Logs du conteneur
+        if: always()
+        run: docker logs poemia || true
+
+  deploy:
+    name: Deploiement Render
+    needs: [tests, image]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment:
+      name: production
+      url: https://poemia.onrender.com
+    steps:
+      - name: Declenchement du deploiement
+        id: hook
+        env:
+          HOOK: ${{ secrets.RENDER_DEPLOY_HOOK_URL }}
+        run: |
+          if [ -z "$HOOK" ]; then
+            echo "::warning::Secret RENDER_DEPLOY_HOOK_URL absent : le deploiement reste pilote par l'auto-deploy Render et n'est donc pas verrouille par la CI. Voir le README."
+            echo "declenche=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          curl -sf -X POST "$HOOK"
+          echo
+          echo "Deploiement declenche."
+          echo "declenche=true" >> "$GITHUB_OUTPUT"
+
+      - name: Verification du service en ligne
+        if: steps.hook.outputs.declenche == 'true'
+        run: |
+          sleep 60
+          for i in $(seq 1 60); do
+            code=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 \
+                   https://poemia.onrender.com/health || true)
+            echo "tentative ${i}/60 -> HTTP ${code}"
+            if [ "$code" = "200" ]; then
+              echo "Deploiement confirme : https://poemia.onrender.com"
+              exit 0
+            fi
+            sleep 20
+          done
+          echo "::error::Le service n'a pas repondu 200 dans le delai imparti."
+          exit 1

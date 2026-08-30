@@ -1,0 +1,4 @@
+# Dependances de test uniquement -- volontairement hors de requirements.txt
+# pour ne pas alourdir l'image de production (512 Mi sur Render).
+pytest
+httpx
