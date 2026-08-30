@@ -23,7 +23,10 @@ generator = pipeline(
     "text-generation",
     model="LeVraiRon/POMY",
     torch_dtype=torch.bfloat16,  # ~moitie moins de RAM qu'en float32
-    low_cpu_mem_usage=True,      # reduit le pic memoire pendant le chargement
+    # low_cpu_mem_usage doit passer par model_kwargs : en kwarg top-level,
+    # pipeline() le transmet aussi a generate() a chaque inference, qui leve
+    # "The following `model_kwargs` are not used by the model".
+    model_kwargs={"low_cpu_mem_usage": True},
 )
 
 class PromptRequest(BaseModel):

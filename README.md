@@ -36,6 +36,30 @@ variable `$PORT`. Trois choix en decoulent, a ne pas defaire :
   PyTorch : la generation leve `addmm_impl_cpu_ not implemented for 'Half'`.
   `accelerate` est requis par `low_cpu_mem_usage=True`.
 
+## Empreinte memoire mesuree
+
+Mesure faite en CI (conteneur sans contrainte, cgroup `memory.peak`) :
+
+| | |
+|---|---|
+| Pic observe | **1072 Mi** |
+| Budget Render tier gratuit | 512 Mi |
+
+L'application **ne tient pas** dans le tier gratuit, et l'ecart n'est pas
+marginal : c'est plus du double. GPT-2 small pese ~248 Mo en bfloat16, mais
+l'empreinte propre de PyTorch (import, allocateur, buffers d'inference)
+domine largement.
+
+Les reglages `MALLOC_ARENA_MAX`, `OMP_NUM_THREADS` et `torch.set_num_threads`
+grattent des dizaines de Mo, pas des centaines. Pistes reelles :
+
+- **Hugging Face Spaces** (tier gratuit nettement plus genereux en RAM) : le
+  modele y est deja heberge et ce code Docker y tourne tel quel.
+- **ONNX Runtime + quantification int8** : poids ~125 Mo et runtime bien plus
+  leger que PyTorch. Demande de reecrire le chargement et d'exporter le modele.
+- **Plan Render payant** : verifier la RAM du plan vise, il faut viser au
+  moins 2 Gi ; un plan a 512 Mi ne changerait rien.
+
 ## CI/CD
 
 Le workflow `.github/workflows/ci-cd.yml` se declenche sur `push` et

@@ -61,6 +61,7 @@ jobs:
       # consomme reellement, pour savoir de combien on depasse les 512 Mi.
       - name: Mesure de l'empreinte memoire reelle
         run: |
+          set -o pipefail
           docker volume create hfcache > /dev/null
           docker run -d --name poemia-diag --memory=2g \
             -v hfcache:/root/.cache/huggingface \
@@ -81,14 +82,17 @@ jobs:
             -d '{"prompt":"La mer au petit matin","max_new_tokens":16}' | tee reponse.json
           echo
           pic=$(docker exec poemia-diag sh -c 'cat /sys/fs/cgroup/memory.peak 2>/dev/null || cat /sys/fs/cgroup/memory/memory.max_usage_in_bytes 2>/dev/null || echo 0')
+          anon=$(docker exec poemia-diag sh -c "awk '/^anon /{print \$2}' /sys/fs/cgroup/memory.stat 2>/dev/null || echo 0")
           mib=$(( pic / 1048576 ))
+          anon_mib=$(( anon / 1048576 ))
           echo "PIC_MEMOIRE_MIB=$mib" >> "$GITHUB_ENV"
           {
             echo "### Empreinte memoire"
             echo ""
             echo "| Mesure | Valeur |"
             echo "|---|---|"
-            echo "| Pic observe | **${mib} Mi** |"
+            echo "| Pic observe (avec page cache) | **${mib} Mi** |"
+            echo "| Memoire anonyme (plancher incompressible) | **${anon_mib} Mi** |"
             echo "| Budget Render (tier gratuit) | 512 Mi |"
             if [ "$mib" -gt 512 ]; then
               echo "| Verdict | depassement de $(( mib - 512 )) Mi |"
@@ -96,7 +100,7 @@ jobs:
               echo "| Verdict | tient dans le budget |"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
-          echo "Pic memoire : ${mib} Mi (budget Render : 512 Mi)"
+          echo "Pic memoire : ${mib} Mi | anonyme : ${anon_mib} Mi | budget Render : 512 Mi"
           docker rm -f poemia-diag > /dev/null
 
       # Seconde passe dans les conditions exactes de Render : 512 Mi et un
@@ -134,6 +138,7 @@ jobs:
 
       - name: Test de generation sous contrainte
         run: |
+          set -o pipefail
           curl -sf --max-time 120 -X POST http://localhost:10000/generate \
             -H 'Content-Type: application/json' \
             -d '{"prompt":"La mer au petit matin","max_new_tokens":16}' \
