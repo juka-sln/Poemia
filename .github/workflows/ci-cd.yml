@@ -47,6 +47,9 @@ jobs:
       - name: Tests
         run: pytest -v tests/
 
+      - name: Decomposition de l'empreinte memoire
+        run: python scripts/empreinte.py
+
   image:
     name: Image Docker (contrainte 512 Mi + PORT dynamique)
     runs-on: ubuntu-latest
