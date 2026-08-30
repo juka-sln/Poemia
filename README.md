@@ -38,34 +38,40 @@ variable `$PORT`. Trois choix en decoulent, a ne pas defaire :
 
 ## Empreinte memoire mesuree
 
-Mesure faite en CI sur un conteneur sans contrainte, apres un appel a
-`/generate` :
+Mesures faites en CI sur conteneur sans contrainte, apres un appel reel a
+`/generate` (memoire anonyme lue dans `memory.stat`) :
 
-| Mesure | Valeur |
+| Configuration | Memoire anonyme |
 |---|---|
-| Pic cgroup `memory.peak` | 1055 Mi |
-| **Memoire anonyme** (`memory.stat`) | **544 Mi** |
+| Avant optimisations, 16 tokens generes | 544 Mi |
+| Apres optimisations, 16 tokens generes | 533 Mi |
+| Apres optimisations, **70 tokens** (defaut de l'API) | **540 Mi** |
 | Budget Render tier gratuit | 512 Mi |
 
-Le pic cgroup inclut le page cache -- les fichiers du modele lus depuis le
-disque -- qui est reclaimable et ne represente donc pas un besoin reel. La
-metrique qui compte est la **memoire anonyme : 544 Mi**, soit seulement
-32 Mi au-dessus du budget.
+Le pic cgroup affiche ~1055 Mi mais inclut le page cache des fichiers du
+modele, qui est reclaimable : la metrique qui compte est la memoire anonyme.
 
-L'ecart est faible, d'ou les optimisations en place : `bfloat16`,
-`low_cpu_mem_usage`, `MALLOC_ARENA_MAX=2`, mono-thread BLAS/OpenMP,
-`uvicorn` sans les extras `[standard]`, `torch.inference_mode()` a
-l'inference, et un `malloc_trim(0)` apres chargement pour rendre a l'OS les
-blocs temporaires que glibc conserve dans ses arenes.
+Deux conclusions :
 
-Si malgre cela le job `image` reste rouge, les pistes sont :
+1. Les optimisations ont rendu 11 Mi sur les 32 manquants. Les leviers
+   restants sont marginaux -- le poste dominant est l'empreinte propre de
+   PyTorch, pas les poids du modele (~248 Mo en bfloat16).
+2. **La consommation croit avec la longueur generee** : 533 Mi a 16 tokens
+   contre 540 Mi a 70. L'API accepte `max_new_tokens` jusqu'a 300. Meme en
+   rentrant tout juste sur un prompt court, le service serait tue a la
+   premiere generation longue ou a la premiere requete concurrente.
 
-- **Hugging Face Spaces** : tier gratuit nettement plus genereux en RAM, le
-  modele y est deja heberge et ce code Docker y tourne tel quel.
+Le tier gratuit Render n'est donc pas viable pour cette pile, non pas a
+cause des 28 Mi d'ecart mais parce qu'il ne reste aucune marge.
+
+### Options
+
+- **Hugging Face Spaces**, tier gratuit : RAM nettement plus genereuse, le
+  modele y est deja heberge, ce code Docker y tourne tel quel.
 - **ONNX Runtime + quantification int8** : poids ~125 Mo et runtime bien plus
   leger que PyTorch. Demande de reecrire le chargement et d'exporter le modele.
-- **Plan Render payant** : verifier la RAM du plan vise, un plan a 512 Mi ne
-  changerait rien.
+- **Plan Render payant** : verifier la RAM du plan vise ; il faut viser au
+  moins 2 Gi, un plan a 512 Mi ne changerait rien.
 
 ## CI/CD
 
