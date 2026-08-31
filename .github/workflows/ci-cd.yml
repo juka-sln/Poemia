@@ -113,7 +113,7 @@ jobs:
         id: push
         env:
           HF_TOKEN: ${{ secrets.HF_TOKEN }}
-          HF_SPACE: ${{ vars.HF_SPACE || 'juka-sln/Poemia' }}
+          HF_SPACE: ${{ vars.HF_SPACE || 'teamya/Poemia' }}
         run: |
           if [ -z "$HF_TOKEN" ]; then
             echo "::warning::Secret HF_TOKEN absent : deploiement ignore. Voir le README."
@@ -133,7 +133,7 @@ jobs:
       - name: Attente du build du Space
         if: steps.push.outputs.pousse == 'true'
         env:
-          HF_SPACE: ${{ vars.HF_SPACE || 'juka-sln/Poemia' }}
+          HF_SPACE: ${{ vars.HF_SPACE || 'teamya/Poemia' }}
         run: |
           for i in $(seq 1 60); do
             etat=$(curl -s --max-time 20 "https://huggingface.co/api/spaces/${HF_SPACE}" \

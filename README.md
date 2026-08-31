@@ -13,7 +13,7 @@ pinned: false
 API FastAPI servant le modele [`LeVraiRon/POMY`](https://huggingface.co/LeVraiRon/POMY)
 (GPT-2 fine-tune sur de la poesie), deployee sur Hugging Face Spaces.
 
-**En ligne :** https://huggingface.co/spaces/juka-sln/Poemia
+**En ligne :** https://huggingface.co/spaces/teamya/Poemia
 
 ## Endpoints
 
@@ -24,7 +24,7 @@ API FastAPI servant le modele [`LeVraiRon/POMY`](https://huggingface.co/LeVraiRo
 | `POST`  | `/generate` | Generation de texte                   |
 
 ```bash
-curl -X POST https://juka-sln-poemia.hf.space/generate \
+curl -X POST https://teamya-poemia.hf.space/generate \
   -H 'Content-Type: application/json' \
   -d '{"prompt": "La mer au petit matin", "max_new_tokens": 70}'
 ```
@@ -92,7 +92,7 @@ Un seul secret cote GitHub : **Settings → Secrets and variables → Actions**,
 secret `HF_TOKEN` contenant un token Hugging Face avec le droit **write**.
 
 La cible du deploiement est lue dans la variable `HF_SPACE` (meme page, onglet
-*Variables*) et vaut `juka-sln/Poemia` par defaut.
+*Variables*) et vaut `teamya/Poemia` par defaut.
 
 Sans le secret, la CI reste verte et le job `deploy` emet un avertissement.
 
