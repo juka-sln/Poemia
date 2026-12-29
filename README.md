@@ -13,7 +13,7 @@ pinned: false
 API FastAPI servant le modele [`LeVraiRon/POMY`](https://huggingface.co/LeVraiRon/POMY)
 (GPT-2 fine-tune sur de la poesie), deployee avec Docker sur un VPS.
 
-**En ligne :** https://ia-gen.httpscaribesuite.com
+**En ligne :** adresse communiquee sur demande.
 
 ![Architecture de Poemia](docs/architecture.png)
 
@@ -38,7 +38,7 @@ API FastAPI servant le modele [`LeVraiRon/POMY`](https://huggingface.co/LeVraiRo
 | `POST`  | `/generate` | Generation de texte                   |
 
 ```bash
-curl -X POST https://ia-gen.httpscaribesuite.com/generate \
+curl -X POST http://localhost:8097/generate \
   -H 'Content-Type: application/json' \
   -d '{"prompt": "La mer au petit matin", "max_new_tokens": 70}'
 ```
@@ -62,7 +62,7 @@ curl http://127.0.0.1:8097/health
 - `docker-compose.yml` plafonne le conteneur a 2 coeurs et 1,5 Go de memoire.
 - `MODEL_DTYPE=float32` : le processeur du serveur emule `bfloat16`. Un poeme de
   70 tokens y prend 3,9 s en `float32` contre 11,5 s en `bfloat16`.
-- Le vhost nginx est dans `deploy/nginx-ia-gen.conf`.
+- Le vhost nginx est dans `deploy/nginx-poemia.conf`.
 
 Le Space `teamya/Poemia` est en pause : les Spaces Docker exigent desormais une
 offre payante.
