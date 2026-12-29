@@ -1,0 +1,36 @@
+name: poemia
+
+services:
+  api:
+    build: .
+    image: poemia:latest
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8097:7860"
+    environment:
+      # Xet garde un second cache des memes donnees, inutile en RAM.
+      HF_HUB_DISABLE_XET: "1"
+      # Le processeur du serveur n'a pas d'instructions bfloat16.
+      MODEL_DTYPE: float32
+    # Le modele est telecharge depuis Hugging Face a chaque demarrage et ne
+    # reste qu'en memoire : rien n'est ecrit sur le disque du serveur.
+    tmpfs:
+      - /home/user/.cache/huggingface:uid=1000,gid=1000,mode=0700,size=700m
+    cpus: 2
+    mem_limit: 1500m
+    memswap_limit: 1500m
+    pids_limit: 200
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:7860/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 180s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

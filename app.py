@@ -1,11 +1,12 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from transformers import pipeline
 import ctypes
 import gc
 import os
+import threading
 import torch
 
 # Le tier CPU Basic de HF Spaces offre 2 vCPU. La RAM n'etant plus la
@@ -22,10 +23,15 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+# bfloat16 divise par deux la taille des poids, mais il est emule, donc environ
+# trois fois plus lent, sur un processeur sans instructions dediees.
+MODEL_DTYPES = {"bfloat16": torch.bfloat16, "float32": torch.float32}
+MODEL_DTYPE = MODEL_DTYPES[os.environ.get("MODEL_DTYPE", "bfloat16")]
+
 generator = pipeline(
     "text-generation",
     model="LeVraiRon/POMY",
-    torch_dtype=torch.bfloat16,  # ~moitie moins de RAM qu'en float32
+    torch_dtype=MODEL_DTYPE,
     # low_cpu_mem_usage doit passer par model_kwargs : en kwarg top-level,
     # pipeline() le transmet aussi a generate() a chaque inference, qui leve
     # "The following `model_kwargs` are not used by the model".
@@ -47,25 +53,38 @@ def _rendre_memoire():
 
 _rendre_memoire()
 
+MAX_PROMPT_CHARS = 500
+MAX_NEW_TOKENS = 300
+QUEUE_TIMEOUT_SECONDS = 45
+
+# Une generation occupe deja tous les threads alloues : les executer en
+# parallele ralentirait tout le monde et multiplierait la memoire utilisee.
+_generation_slot = threading.Semaphore(1)
+
 class PromptRequest(BaseModel):
-    prompt: str
-    max_new_tokens: int = 70
+    prompt: str = Field(min_length=1, max_length=MAX_PROMPT_CHARS)
+    max_new_tokens: int = Field(default=70, ge=1, le=MAX_NEW_TOKENS)
 
 @app.post("/generate")
 def generate(req: PromptRequest):
-    # inference_mode evite toute comptabilite autograd et les buffers associes.
-    with torch.inference_mode():
-        result = generator(
-            req.prompt,
-            max_new_tokens=req.max_new_tokens,
-            do_sample=True,
-            temperature=0.75,
-            top_p=0.9,
-            top_k=50,
-            repetition_penalty=1.4,
-            no_repeat_ngram_size=3,
-            num_return_sequences=1,
-        )
+    if not _generation_slot.acquire(timeout=QUEUE_TIMEOUT_SECONDS):
+        raise HTTPException(status_code=503, detail="Service occupe, reessayez dans un instant.")
+    try:
+        # inference_mode evite toute comptabilite autograd et les buffers associes.
+        with torch.inference_mode():
+            result = generator(
+                req.prompt,
+                max_new_tokens=req.max_new_tokens,
+                do_sample=True,
+                temperature=0.75,
+                top_p=0.9,
+                top_k=50,
+                repetition_penalty=1.4,
+                no_repeat_ngram_size=3,
+                num_return_sequences=1,
+            )
+    finally:
+        _generation_slot.release()
     return {"generated_text": result[0]["generated_text"]}
 
 @app.get("/health")
@@ -129,7 +148,7 @@ INDEX_HTML = """<!doctype html>
   <p class="sub">GPT-2 fine-tune &middot; modele LeVraiRon/POMY</p>
 
   <label for="prompt">Debut du poeme</label>
-  <textarea id="prompt" rows="3">La mer au petit matin</textarea>
+  <textarea id="prompt" rows="3" maxlength="500">La mer au petit matin</textarea>
 
   <div class="row">
     <div>
@@ -144,6 +163,19 @@ INDEX_HTML = """<!doctype html>
 <script>
   const go = document.getElementById('go');
   const out = document.getElementById('out');
+
+  const MESSAGES = {
+    422: 'Le début du poème doit faire 500 caractères au maximum, et la longueur être comprise entre 1 et 300.',
+    429: 'Trop de demandes à la suite. Réessayez dans une minute.',
+    503: 'Poemia est très sollicité. Réessayez dans un instant.'
+  };
+  const MESSAGE_PAR_DEFAUT = "Le poème n'a pas pu être généré. Réessayez dans quelques minutes.";
+  const MESSAGE_RESEAU = 'Connexion impossible. Vérifiez votre réseau, puis réessayez.';
+
+  function afficherErreur(message) {
+    out.className = 'err';
+    out.textContent = message;
+  }
 
   async function generate() {
     const prompt = document.getElementById('prompt').value.trim();
@@ -160,13 +192,16 @@ INDEX_HTML = """<!doctype html>
           max_new_tokens: parseInt(document.getElementById('tokens').value, 10) || 70
         })
       });
-      if (!r.ok) throw new Error('HTTP ' + r.status + ' — ' + (await r.text()).slice(0, 300));
+      if (!r.ok) {
+        afficherErreur(MESSAGES[r.status] || MESSAGE_PAR_DEFAUT);
+        return;
+      }
       const data = await r.json();
       out.className = '';
       out.textContent = data.generated_text;
     } catch (e) {
-      out.className = 'err';
-      out.textContent = 'Erreur : ' + e.message;
+      console.error(e);
+      afficherErreur(e instanceof TypeError ? MESSAGE_RESEAU : MESSAGE_PAR_DEFAUT);
     } finally {
       go.disabled = false;
     }
