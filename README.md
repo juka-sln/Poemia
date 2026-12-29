@@ -11,9 +11,11 @@ pinned: false
 # Poemia
 
 API FastAPI servant le modele [`LeVraiRon/POMY`](https://huggingface.co/LeVraiRon/POMY)
-(GPT-2 fine-tune sur de la poesie), deployee sur Hugging Face Spaces.
+(GPT-2 fine-tune sur de la poesie), deployee avec Docker sur un VPS.
 
-**En ligne :** https://huggingface.co/spaces/teamya/Poemia
+**En ligne :** https://ia-gen.httpscaribesuite.com
+
+![Architecture de Poemia](docs/architecture.png)
 
 ## Endpoints
 
@@ -24,10 +26,34 @@ API FastAPI servant le modele [`LeVraiRon/POMY`](https://huggingface.co/LeVraiRo
 | `POST`  | `/generate` | Generation de texte                   |
 
 ```bash
-curl -X POST https://teamya-poemia.hf.space/generate \
+curl -X POST https://ia-gen.httpscaribesuite.com/generate \
   -H 'Content-Type: application/json' \
   -d '{"prompt": "La mer au petit matin", "max_new_tokens": 70}'
 ```
+
+`prompt` accepte 1 a 500 caracteres et `max_new_tokens` de 1 a 300 ; hors de
+ces bornes l'API repond `422`. Une seule generation s'execute a la fois : au-dela
+de 45 s d'attente l'API repond `503`. nginx limite chaque visiteur a 20
+generations par minute (`429`).
+
+## Deploiement sur le VPS
+
+```bash
+cd /opt/poemia
+docker compose up -d --build
+curl http://127.0.0.1:8097/health
+```
+
+- Le modele n'est ni dans l'image, ni dans le depot, ni sur le disque du
+  serveur : il est telecharge depuis Hugging Face a chaque demarrage dans un
+  `tmpfs`. Un redemarrage exige donc que Hugging Face soit joignable.
+- `docker-compose.yml` plafonne le conteneur a 2 coeurs et 1,5 Go de memoire.
+- `MODEL_DTYPE=float32` : le processeur du serveur emule `bfloat16`. Un poeme de
+  70 tokens y prend 3,9 s en `float32` contre 11,5 s en `bfloat16`.
+- Le vhost nginx est dans `deploy/nginx-ia-gen.conf`.
+
+Le Space `teamya/Poemia` est en pause : les Spaces Docker exigent desormais une
+offre payante.
 
 ## Contraintes de deploiement
 
@@ -40,7 +66,7 @@ curl -X POST https://teamya-poemia.hf.space/generate \
 - Le conteneur tourne sous l'**UID 1000** sur HF Spaces : l'utilisateur `user`
   est cree avant tout `COPY`, et `HF_HOME` pointe dans son repertoire pour que
   le cache du modele soit accessible en ecriture.
-- Le modele est charge en **`bfloat16`** (237 Mi au lieu de 474 Mi en float32).
+- Le modele est charge par defaut en **`bfloat16`** (237 Mi au lieu de 474 Mi en float32).
   `float16` occupe autant mais le support CPU de `Half` est incomplet dans
   PyTorch : la generation leve `addmm_impl_cpu_ not implemented for 'Half'`.
   `accelerate` est requis par `low_cpu_mem_usage=True`, et ce dernier doit
@@ -73,7 +99,7 @@ Le tier CPU Basic de HF Spaces offre 16 Go, soit une marge d'un facteur 25.
 ## CI/CD
 
 Le workflow `.github/workflows/ci-cd.yml` se declenche sur `push` et
-`pull_request` vers `main` :
+`pull_request` vers `main`, et sur `pull_request` vers `develop` :
 
 1. **`tests`** — installe les dependances, verifie qu'**aucun paquet `nvidia-*`**
    n'est present, lance `pytest`, puis publie la decomposition de l'empreinte
