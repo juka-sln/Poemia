@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="fr"><head><meta charset="utf-8"><title>Architecture de Poemia</title>
+<style>
+body{margin:0;background:#faf7f2;color:#241f1a;font:16px/1.45 "DejaVu Sans",sans-serif}
+main{width:1520px;padding:44px 40px;box-sizing:border-box}
+h1{font:700 34px "DejaVu Serif",serif;margin:0}
+.sub{color:#6b6055;margin:6px 0 30px}
+h2{font:700 19px "DejaVu Serif",serif;margin:0 0 14px}
+.row{display:flex;align-items:stretch}
+.b{flex:1;background:#fff;border:1.5px solid #cdbfae;border-radius:6px;padding:14px 16px;font-size:14px}
+.b b{display:block;font-size:16px;margin-bottom:5px}
+.k{background:#241f1a;color:#faf7f2;border-color:#241f1a}
+.a{flex:0 0 96px;display:flex;flex-direction:column;justify-content:center;text-align:center;font-size:12px;color:#6b6055}
+.a i{font:24px "DejaVu Sans";color:#241f1a}
+.down{margin:10px 0;text-align:center;font-size:13px;color:#6b6055}
+.down i{font:24px "DejaVu Sans";color:#241f1a;vertical-align:middle;margin-right:8px}
+section{margin-bottom:6px}
+.vps{border:1.5px dashed #8c7b68;border-radius:8px;padding:16px;flex:4.1}
+.vps p{margin:0 0 12px;font-size:14px;color:#6b6055}
+code{font-family:"DejaVu Sans Mono",monospace;font-size:13px}
+</style></head><body><main>
+<h1>Poemia : architecture complète</h1>
+<p class="sub">Génération de poèmes en français avec un GPT-2 affiné, de l'entraînement à la mise en ligne</p>
+
+<section><h2>1. Entraînement</h2><div class="row">
+<div class="b"><b>Corpus de textes</b>Découpé en tokens, vocabulaire de 50 000 entrées</div>
+<div class="a"><i>→</i>tokens</div>
+<div class="b"><b>Fine-tuning GPT-2</b>Transformers Trainer, 12 couches, 124 M de paramètres<br>3 époques, lot 16, taux 5e-5, AdamW</div>
+<div class="a"><i>→</i>évaluation</div>
+<div class="b"><b>Validation</b>Perte finale : 0,3447</div>
+<div class="a"><i>→</i>publication</div>
+<div class="b k"><b>Hugging Face Hub</b><code>LeVraiRon/POMY</code><br>Modèle public, poids et tokenizer</div>
+</div></section>
+<div class="down"><i>↓</i>Téléchargement du modèle à chaque démarrage, gardé en mémoire seulement</div>
+
+<section><h2>2. Mise en service</h2><div class="row">
+<div class="b" style="flex:1"><b>Visiteur</b>Page web ou appel direct de l'API</div>
+<div class="a"><i>⇄</i>HTTPS</div>
+<div class="b" style="flex:1"><b>Cloudflare</b>DNS et TLS<br><code style="font-size:11px;white-space:nowrap">ia-gen.httpscaribesuite.com</code></div>
+<div class="a"><i>⇄</i>TLS</div>
+<div class="vps"><p>Serveur VPS</p><div class="row">
+<div class="b"><b>nginx</b>Proxy inverse<br>20 générations par minute et par visiteur</div>
+<div class="a"><i>⇄</i>port 8097</div>
+<div class="b k" style="flex:1.5"><b>Conteneur Docker : FastAPI</b><code>GET /</code> interface<br><code>GET /health</code> état<br><code>POST /generate</code> validation, file d'attente, puis inférence PyTorch sur CPU</div>
+</div></div>
+</div></section>
+
+<section style="margin-top:30px"><h2>3. Traitement d'une demande <code>POST /generate</code></h2><div class="row">
+<div class="b"><b>Texte de départ</b>500 caractères au plus</div><div class="a"><i>→</i></div>
+<div class="b"><b>Tokenizer</b>Texte vers identifiants</div><div class="a"><i>→</i></div>
+<div class="b"><b>GPT-2 POMY</b>Température 0,75<br>top-k 50, top-p 0,9<br>répétition 1,4</div><div class="a"><i>→</i></div>
+<div class="b"><b>Décodage</b>Identifiants vers texte</div><div class="a"><i>→</i></div>
+<div class="b"><b>Réponse JSON</b><code>generated_text</code></div>
+</div></section>
+
+<section style="margin-top:30px"><h2>4. Intégration continue</h2><div class="row">
+<div class="b"><b>GitHub</b><code>juka-sln/Poemia</code></div><div class="a"><i>→</i>pull request</div>
+<div class="b"><b>GitHub Actions</b>Tests pytest avec le vrai modèle</div><div class="a"><i>→</i></div>
+<div class="b"><b>Image Docker</b>Construction et essai de génération</div>
+</div></section>
+</main></body></html>
