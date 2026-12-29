@@ -44,7 +44,7 @@
 <text x="1205" y="342" font-size="19" font-weight="400" text-anchor="start" fill="#b9c6c9">image Docker, Python 3.10</text>
 <path d="M1125 376 V478" fill="none" stroke="#fff" stroke-width="5" marker-end="url(#m)" />
 <text x="1205" y="432" font-size="27" font-weight="700" text-anchor="start" fill="#fff">5. Deploy</text>
-<text x="1205" y="462" font-size="19" font-weight="400" text-anchor="start" fill="#b9c6c9">ia-gen.httpscaribesuite.com</text>
+<text x="1205" y="462" font-size="19" font-weight="400" text-anchor="start" fill="#b9c6c9">poem-ia.com</text>
 <rect x="1052" y="496" width="146" height="106" rx="4" fill="#F6821F"/>
 <rect x="1070" y="514" width="46" height="22" rx="3" fill="#fff"/><circle cx="1080" cy="525" r="4" fill="#F6821F"/>
 <rect x="1070" y="540" width="46" height="22" rx="3" fill="#fff"/><circle cx="1080" cy="551" r="4" fill="#F6821F"/>
