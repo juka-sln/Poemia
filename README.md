@@ -17,6 +17,18 @@ API FastAPI servant le modele [`LeVraiRon/POMY`](https://huggingface.co/LeVraiRo
 
 ![Architecture de Poemia](docs/architecture.png)
 
+| Etape | Pipeline du cours | Poemia |
+|---|---|---|
+| Versions | DVC | Hugging Face Hub (modele) |
+| Entrainement | scikit-learn | PyTorch + Transformers |
+| Suivi | MLflow | Trainer et fiche du modele |
+| Modele | `Model.pkl` | `model.safetensors` |
+| API | FastAPI | FastAPI |
+| CI/CD | GitHub | GitHub Actions + pytest |
+| Build | Docker | Docker |
+| Deploiement | AWS | VPS, nginx, Cloudflare |
+| Supervision | Evidently AI | Healthcheck et journaux Docker, sans mesure de derive |
+
 ## Endpoints
 
 | Methode | Route       | Role                                  |
